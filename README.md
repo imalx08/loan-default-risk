@@ -12,12 +12,12 @@ Estimates the chance that a loan will not be repaid, using information known whe
 - Logistic regression and boosted tree models
 - Automated tests
 
-## Current results (newest loans, boosted model)
+## Current results (newest loans)
 | Measure | Score |
 |---|---|
-| AUC | 0.654 |
-| Brier score | 0.1211 (guessing the average: 0.1256) |
-| Predicted / actual default rate | 13.6% / 14.7% |
+| AUC | 0.675 |
+| Brier score | 0.1195 (guessing the average: 0.1256) |
+| Predicted / actual default rate | 14.6% / 14.7% |
 
 Performance is modest and still being improved.
 
