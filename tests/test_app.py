@@ -1,0 +1,68 @@
+import pytest
+from fastapi.testclient import TestClient
+import app as server, train
+from test_train import fake
+
+A = dict(loan_amnt=10000, annual_inc=60000, dti=18, fico_range_low=690, revol_util=50, revol_bal=12000,
+         inq_last_6mths=0, delinq_2yrs=0, open_acc=11, total_acc=24, pub_rec=0, credit_years=15,
+         term="36 months", emp_length="< 1 year", home_ownership="RENT", purpose="car")
+
+@pytest.fixture
+def client(tmp_path, monkeypatch):
+    csv = tmp_path / "x.csv"; d = fake(); d.loc[0, "issue_d"] = "Dec-2023"; d.to_csv(csv, index=False)
+    train.train(csv, tmp_path / "m.joblib")
+    monkeypatch.setenv("MODEL_PATH", str(tmp_path / "m.joblib"))
+    monkeypatch.setenv("AUDIT_DB", str(tmp_path / "a.db"))
+    server.bundle.cache_clear()
+    yield TestClient(server.app)
+    server.bundle.cache_clear()
+
+def test_score_and_history(client):
+    r = client.post("/api/score", json=A)
+    assert r.status_code == 200 and 0 <= r.json()["risk"] <= 1
+    assert len(client.get("/api/history").json()) == 1
+
+def test_bad_input(client):
+    assert client.post("/api/score", json={**A, "fico_range_low": 5000}).status_code == 422
+
+def test_pages_and_scam(client):
+    assert client.get("/").status_code == 200
+    assert len(client.get("/api/model").json()["risk_tenths"]) == 10
+    assert client.post("/api/scam-check", json={"flags": ["otp", "otp"]}).json()["warnings"] == [server.FLAGS["otp"]]
+
+def test_no_model(monkeypatch):
+    monkeypatch.setenv("MODEL_PATH", "nothing.joblib"); server.bundle.cache_clear()
+    assert TestClient(server.app).post("/api/score", json=A).status_code == 503
+
+def test_out_of_range_warning(client):
+    r = client.post("/api/score", json={**A, "revol_bal": 4_000_000}).json()
+    assert "Revolving balance" in r["unusual"]
+
+def test_batch_whatif_clear_card(client):
+    assert len(client.post("/api/batch", json=[A, A]).json()) == 2
+    assert client.post("/api/batch", json=[]).status_code == 422
+    client.post("/api/score?log=false", json=A)
+    assert client.get("/api/history").json() == []
+    client.post("/api/score", json=A)
+    client.delete("/api/history")
+    assert client.get("/api/history").json() == []
+    assert "Test AUC" in client.get("/api/card").json()
+
+def test_impossible_accounts(client):
+    assert client.post("/api/score", json={**A, "open_acc": 30, "total_acc": 2}).status_code == 422
+
+def test_health(client):
+    assert client.get("/api/health").json() == {"status": "ok"}
+
+def test_security_headers(client):
+    assert client.get("/").headers["x-frame-options"] == "DENY"
+
+def test_batch_matches_single(client):
+    one = client.post("/api/score", json=A).json()["risk"]
+    assert client.post("/api/batch", json=[A]).json()[0]["risk"] == pytest.approx(one)
+
+def test_old_audit_db_is_upgraded(client, tmp_path):
+    import sqlite3
+    c = sqlite3.connect(tmp_path / "a.db"); c.execute("create table log(at text, risk real, band text)"); c.commit(); c.close()
+    client.post("/api/score", json=A)
+    assert len(client.get("/api/history").json()[0]["model"]) == 8
