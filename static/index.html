@@ -1,0 +1,36 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Loan risk demo</title><style>
+:root{color-scheme:light dark;--a:light-dark(#176b5b,#63c7b0);--l:light-dark(#ccd8d5,#32464b)}
+body{font:15px/1.5 system-ui;max-width:820px;margin:auto;padding:20px}
+h1,h2{font-family:Georgia,serif;font-weight:400}section{border-top:2px solid var(--l);margin-top:24px}
+.g{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}
+label{display:block}input:not([type=checkbox]),select{width:100%;box-sizing:border-box;font:inherit;padding:6px}
+button{font:inherit;padding:8px 20px;margin-top:16px;cursor:pointer;border:2px solid var(--a);background:none;color:var(--a)}
+#risk{font:40px Georgia,serif}table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid var(--l);text-align:left;padding:4px}
+</style></head><body>
+<h1>Loan default risk</h1><p>Demo on historical US loans (2007–2018). Amounts are in US dollars. Don’t enter real personal details, and don’t use this to decide a real loan.</p>
+<form id="f"><div class="g" id="fields"></div><button>Estimate risk</button></form>
+<div aria-live="polite"><p id="risk"></p><div id="why"></div></div>
+<section><h2>Recent estimates</h2><table id="hist"></table></section>
+<section><h2>How accurate is it?</h2><p>Newest loans, split into ten groups from lowest to highest predicted risk.</p><table id="acc"></table></section>
+<section><h2>Check a loan offer for warning signs</h2><form id="s"></form><p id="sr" role="status"></p>
+<p>Also check the lender in RBI’s directory of digital lending apps. In India, report online fraud on 1930 or cybercrime.gov.in.</p></section>
+<script>
+const $=id=>document.getElementById(id),pc=x=>(x*100).toFixed(1)+'%';
+const nums=[['loan_amnt','Loan amount',10000],['annual_inc','Annual income',60000],['dti','Debt-to-income %',18],['fico_range_low','FICO score',690],['revol_util','Credit card use %',50],['revol_bal','Revolving balance',12000],['inq_last_6mths','Inquiries, last 6 months',0],['delinq_2yrs','Late payments, 2 years',0],['open_acc','Open accounts',11],['total_acc','Total accounts',24],['pub_rec','Public records',0],['mort_acc','Mortgage accounts (optional)',''],['credit_years','Years of credit history',15]];
+const sels=[['term','Term',['36 months','60 months']],['emp_length','Employment',['< 1 year','1 year','2 years','3 years','4 years','5 years','6 years','7 years','8 years','9 years','10+ years','missing']],['home_ownership','Home',['RENT','MORTGAGE','OWN']],['purpose','Purpose',['debt_consolidation','credit_card','home_improvement','car','medical','major_purchase','small_business','other']]];
+$('fields').innerHTML=nums.map(([k,l,v])=>`<label>${l}<input name="${k}" type="number" step="any" value="${v}" ${k==='mort_acc'?'':'required'}></label>`).join('')+sels.map(([k,l,o])=>`<label>${l}<select name="${k}">${o.map(x=>`<option value="${x.replace('<','&lt;')}">${x.replace('<','&lt;').replace(/_/g,' ')}</option>`).join('')}</select></label>`).join('');
+const flags={upfront_fee:'Asks for a fee before the loan',guaranteed:'Guaranteed approval, no checks',no_lender:'No bank or NBFC named',contacts:'Wants your contacts or photos',pressure:'Says you must act now',otp:'Asks for OTP, PIN or password'};
+$('s').innerHTML=Object.entries(flags).map(([k,l])=>`<label><input type="checkbox" value="${k}"> ${l}</label>`).join('')+'<button>Check offer</button>';
+async function api(u,body){const r=await fetch(u,body&&{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});const d=await r.json();if(!r.ok)throw Error(Array.isArray(d.detail)?d.detail.map(e=>(e.loc.length>1?e.loc.at(-1)+': ':'')+e.msg).join('; '):d.detail);return d}
+const table=(id,rows)=>{$(id).replaceChildren(...rows.map(r=>{const tr=document.createElement('tr');r.forEach(c=>{const td=document.createElement('td');td.textContent=c;tr.append(td)});return tr}))};
+const history_=async()=>table('hist',[['Time','Risk','Band'],...(await api('/api/history')).map(h=>[new Date(h.at).toLocaleString(),pc(h.risk),h.band])]);
+$('f').onsubmit=async e=>{e.preventDefault();const b=Object.fromEntries(new FormData(e.target));if(b.mort_acc==='')delete b.mort_acc;
+ $('risk').textContent='Working…';$('why').textContent='';
+ try{const d=await api('/api/score',b);$('risk').textContent=pc(d.risk)+' · '+d.band+' risk';
+  $('why').replaceChildren(...d.reasons.map(r=>{const p=document.createElement('div');p.textContent=r.name+(r.effect>0?' raises':' lowers')+' the estimate by '+Math.abs(r.effect*100).toFixed(1)+' points compared with a typical value';return p}));if(d.unusual.length){const w=document.createElement('p'),s=document.createElement('strong');s.textContent='Treat this estimate with caution. Far outside the training data: '+d.unusual.join(', ');w.append(s);$('why').prepend(w)}history_()}
+ catch(x){$('risk').textContent='';$('why').textContent=x.message}};
+$('s').onsubmit=async e=>{e.preventDefault();try{const d=await api('/api/scam-check',{flags:[...e.target.querySelectorAll(':checked')].map(c=>c.value)});$('sr').textContent=d.verdict+(d.warnings.length?': '+d.warnings.join('; '):'.')}catch(x){$('sr').textContent=x.message}};
+api('/api/model').then(m=>table('acc',[['Group','Predicted','Actual'],...m.risk_tenths.map((r,i)=>[i+1,pc(r.predicted),pc(r.actual)])])).catch(x=>$('acc').textContent=x.message);
+history_().catch(()=>{});
+</script><script src="/extra.js"></script></body></html>
