@@ -78,7 +78,18 @@ def train(path, out="model.joblib"):
     report = {"chosen": best, "validation": val, "test_before_correction": score(fit[best], te), "test": score(final, te),
               "test_brier_if_guessing_average": round(base, 4),
               "rows": [len(tr), len(va), len(te)]}
-    joblib.dump({"model": final, "features": NUM + CAT}, out)
+    p = final.predict_proba(te[NUM + CAT])[:, 1]
+    t10 = pd.DataFrame({"p": p, "y": te.y.to_numpy()})
+    t10["g"] = pd.qcut(t10.p.rank(method="first"), 10, labels=False)
+    report["risk_tenths"] = [{"predicted": round(float(x.p.mean()), 4), "actual": round(float(x.y.mean()), 4)}
+                             for _, x in t10.groupby("g")]
+    g = te.assign(p=p).groupby("home_ownership")
+    report["by_home_ownership"] = {str(k): {"loans": len(x), "predicted": round(float(x.p.mean()), 4),
+                                   "actual": round(float(x.y.mean()), 4)} for k, x in g if len(x) >= 100}
+    typical = {c: float(tr[c].median()) for c in NUM}
+    typical.update({c: tr[c].mode().iloc[0] for c in CAT})
+    ranges = {c: (float(tr[c].quantile(0.005)), float(tr[c].quantile(0.995))) for c in NUM}
+    joblib.dump({"ranges": ranges, "model": final, "features": NUM + CAT, "typical": typical, "report": report}, out)
     return report
 
 if __name__ == "__main__":
