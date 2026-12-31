@@ -33,7 +33,10 @@ jobs:
         run: |
           python -m pip check
 
+      - name: Show installed dependency versions
+        run: |
+          python -m pip freeze
+
       - name: Run tests
         run: |
           python -m pytest tests/test_train.py tests/test_app.py -v
-
