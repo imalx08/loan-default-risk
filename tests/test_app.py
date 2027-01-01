@@ -221,3 +221,64 @@ def test_model_rejects_feature_dimension_mismatch(client):
     assert "input dimensions" in response.json()["detail"]
 
     server.bundle.cache_clear()
+
+
+def test_model_rejects_failed_startup_prediction(client, monkeypatch):
+    model_path = os.getenv("MODEL_PATH")
+    artifact = joblib.load(model_path)
+
+    class BrokenModel:
+        n_features_in_ = len(artifact["features"])
+
+        def predict_proba(self, frame):
+            raise RuntimeError("Synthetic prediction failure")
+
+    artifact["model"] = BrokenModel()
+
+    monkeypatch.setattr(
+        server.joblib,
+        "load",
+        lambda path: artifact
+    )
+
+    server.bundle.cache_clear()
+
+    response = client.get("/api/health")
+
+    assert response.status_code == 503
+    assert response.json()["detail"] == (
+        "Model failed its startup prediction check."
+    )
+
+    server.bundle.cache_clear()
+
+
+def test_model_rejects_invalid_startup_probabilities(client, monkeypatch):
+    model_path = os.getenv("MODEL_PATH")
+    artifact = joblib.load(model_path)
+
+    class InvalidProbabilityModel:
+        n_features_in_ = len(artifact["features"])
+
+        def predict_proba(self, frame):
+            # These values do not sum to 1.
+            return [[0.8, 0.8]]
+
+    artifact["model"] = InvalidProbabilityModel()
+
+    monkeypatch.setattr(
+        server.joblib,
+        "load",
+        lambda path: artifact
+    )
+
+    server.bundle.cache_clear()
+
+    response = client.get("/api/health")
+
+    assert response.status_code == 503
+    assert response.json()["detail"] == (
+        "Model failed its startup prediction check."
+    )
+
+    server.bundle.cache_clear()
