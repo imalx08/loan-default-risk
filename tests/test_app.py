@@ -282,3 +282,197 @@ def test_model_rejects_invalid_startup_probabilities(client, monkeypatch):
     )
 
     server.bundle.cache_clear()
+
+
+def test_score_response_contract(client):
+    response = client.post("/api/score", json=A)
+
+    assert response.status_code == 200
+
+    data = response.json()
+
+    assert set(data) == {
+        "risk",
+        "band",
+        "unusual",
+        "reasons"
+    }
+
+    assert isinstance(data["risk"], (int, float))
+    assert 0 <= data["risk"] <= 1
+
+    assert data["band"] in {
+        "Lower",
+        "Medium",
+        "Higher"
+    }
+
+    assert isinstance(data["unusual"], list)
+    assert isinstance(data["reasons"], list)
+
+    for reason in data["reasons"]:
+        assert set(reason) == {"name", "effect"}
+        assert isinstance(reason["name"], str)
+        assert isinstance(reason["effect"], (int, float))
+
+
+def test_batch_response_contract(client):
+    response = client.post(
+        "/api/batch",
+        json=[A, A]
+    )
+
+    assert response.status_code == 200
+
+    data = response.json()
+
+    assert len(data) == 2
+
+    for result in data:
+        assert set(result) == {
+            "risk",
+            "band",
+            "unusual"
+        }
+
+        assert isinstance(result["risk"], (int, float))
+        assert 0 <= result["risk"] <= 1
+
+        assert result["band"] in {
+            "Lower",
+            "Medium",
+            "Higher"
+        }
+
+        assert isinstance(result["unusual"], int)
+        assert result["unusual"] >= 0
+
+
+def test_model_report_contract(client):
+    response = client.get("/api/model")
+
+    assert response.status_code == 200
+
+    report = response.json()
+
+    assert set(report) == {
+        "chosen",
+        "validation",
+        "test_before_correction",
+        "test",
+        "test_brier_if_guessing_average",
+        "rows",
+        "split_percentages",
+        "risk_tenths",
+        "by_home_ownership"
+    }
+
+    assert report["chosen"] in {
+        "logistic",
+        "boosted"
+    }
+
+    for section in [
+        "test_before_correction",
+        "test"
+    ]:
+        assert set(report[section]) == {
+            "auc",
+            "brier",
+            "predicted_rate",
+            "actual_rate"
+        }
+
+        for value in report[section].values():
+            assert isinstance(value, (int, float))
+
+    assert len(report["rows"]) == 4
+    assert report["split_percentages"] == {
+        "training": 60,
+        "model_selection": 10,
+        "calibration": 10,
+        "testing": 20
+    }
+
+    assert len(report["risk_tenths"]) == 10
+
+    for group in report["risk_tenths"]:
+        assert set(group) == {"predicted", "actual"}
+
+
+def test_model_card_response_contract(client):
+    response = client.get("/api/card")
+
+    assert response.status_code == 200
+
+    card = response.json()
+
+    expected_fields = {
+        "Purpose",
+        "Data",
+        "Method",
+        "Test AUC",
+        "Test Brier score",
+        "Loans (train / selection / calibration / test)",
+        "Human oversight",
+        "Not done"
+    }
+
+    assert set(card) == expected_fields
+
+    assert isinstance(card["Purpose"], str)
+    assert isinstance(card["Method"], str)
+    assert isinstance(card["Test AUC"], (int, float))
+    assert isinstance(card["Test Brier score"], (int, float))
+
+
+def test_history_response_contract(client):
+    client.post("/api/score", json=A)
+
+    response = client.get("/api/history")
+
+    assert response.status_code == 200
+
+    history = response.json()
+
+    assert len(history) == 1
+
+    entry = history[0]
+
+    assert set(entry) == {
+        "at",
+        "risk",
+        "band",
+        "model"
+    }
+
+    assert isinstance(entry["at"], str)
+    assert isinstance(entry["risk"], (int, float))
+    assert entry["band"] in {
+        "Lower",
+        "Medium",
+        "Higher"
+    }
+    assert isinstance(entry["model"], str)
+    assert len(entry["model"]) == 8
+
+
+def test_scam_check_response_contract(client):
+    response = client.post(
+        "/api/scam-check",
+        json={"flags": ["otp", "upfront_fee"]}
+    )
+
+    assert response.status_code == 200
+
+    data = response.json()
+
+    assert set(data) == {
+        "warnings",
+        "verdict"
+    }
+
+    assert isinstance(data["warnings"], list)
+    assert len(data["warnings"]) == 2
+    assert isinstance(data["verdict"], str)
+
