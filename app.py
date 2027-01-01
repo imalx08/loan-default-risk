@@ -140,7 +140,10 @@ def bundle():
         not isinstance(features, list)
         or not features
         or len(features) != len(set(features))
-        or not all(isinstance(c, str) and c in NAMES for c in features)
+        or not all(
+            isinstance(c, str) and c in NAMES
+            for c in features
+        )
     ):
         raise HTTPException(
             503,
@@ -157,7 +160,10 @@ def bundle():
         "random_state"
     }
 
-    if not isinstance(metadata, dict) or not metadata_keys.issubset(metadata):
+    if (
+        not isinstance(metadata, dict)
+        or not metadata_keys.issubset(metadata)
+    ):
         raise HTTPException(
             503,
             "Model provenance metadata is missing or incomplete."
@@ -181,6 +187,33 @@ def bundle():
             503,
             "Model input dimensions do not match its feature configuration."
         )
+
+    # Startup smoke test: verify that the model can actually predict.
+    try:
+        sample = pd.DataFrame([
+            {c: b["typical"][c] for c in features}
+        ])
+
+        probabilities = np.asarray(
+            b["model"].predict_proba(sample)
+        )
+
+        if (
+            probabilities.shape != (1, 2)
+            or not np.isfinite(probabilities).all()
+            or (probabilities < 0).any()
+            or (probabilities > 1).any()
+            or not np.isclose(probabilities.sum(), 1.0)
+        ):
+            raise ValueError(
+                "Model returned invalid probability values."
+            )
+
+    except Exception as exc:
+        raise HTTPException(
+            503,
+            "Model failed its startup prediction check."
+        ) from exc
 
     with open(path, "rb") as f:
         b["version"] = hashlib.sha256(
