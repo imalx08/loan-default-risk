@@ -1,10 +1,16 @@
 
 """Train the default-risk model: python train.py accepted.csv[.gz]"""
+
 import sys
 import json
 import joblib
+import hashlib
+import platform
+from datetime import datetime, timezone
+
 import numpy as np
 import pandas as pd
+import sklearn
 
 from sklearn.calibration import CalibratedClassifierCV
 from sklearn.frozen import FrozenEstimator
@@ -17,8 +23,6 @@ from sklearn.ensemble import HistGradientBoostingClassifier
 from sklearn.metrics import roc_auc_score, brier_score_loss
 
 
-# Only facts known at application time.
-# grade and int_rate are excluded because they are the lender's own risk verdict.
 RAW = [
     "loan_amnt", "annual_inc", "dti", "fico_range_low",
     "revol_util", "revol_bal", "inq_last_6mths",
@@ -31,6 +35,24 @@ CAT = ["term", "emp_length", "home_ownership", "purpose"]
 
 BAD = ["Charged Off", "Default"]
 GOOD = ["Fully Paid"]
+
+SPLIT_PERCENTAGES = {
+    "training": 60,
+    "model_selection": 10,
+    "calibration": 10,
+    "testing": 20
+}
+
+
+def sha256_file(path):
+    """Return the SHA-256 fingerprint of a dataset file."""
+    digest = hashlib.sha256()
+
+    with open(path, "rb") as file:
+        for chunk in iter(lambda: file.read(1024 * 1024), b""):
+            digest.update(chunk)
+
+    return digest.hexdigest()
 
 
 def load(path):
@@ -77,7 +99,6 @@ def load(path):
     d = pd.concat(parts, ignore_index=True)
     d = d.dropna(subset=["date"])
 
-    # Keep only loans whose full term has passed.
     months = pd.to_numeric(
         d.term.astype(str).str.extract(r"(\d+)")[0],
         errors="coerce"
@@ -247,11 +268,12 @@ def score(m, s):
 
 
 def train(path, out="model.joblib"):
+    dataset_hash = sha256_file(path)
+
     train_data, selection_data, calibration_data, test_data = split(
         load(path)
     )
 
-    # Fit candidate models using training data only.
     fitted = {
         name: model.fit(
             train_data[NUM + CAT],
@@ -260,7 +282,6 @@ def train(path, out="model.joblib"):
         for name, model in models().items()
     }
 
-    # Select the model using a separate selection dataset.
     selection_scores = {
         name: score(model, selection_data)
         for name, model in fitted.items()
@@ -271,8 +292,6 @@ def train(path, out="model.joblib"):
         key=lambda name: selection_scores[name]["brier"]
     )
 
-    # Calibrate only after model selection.
-    # The calibration dataset is not used to choose the model.
     final = CalibratedClassifierCV(
         FrozenEstimator(fitted[best]),
         method="sigmoid"
@@ -281,7 +300,6 @@ def train(path, out="model.joblib"):
         calibration_data.y
     )
 
-    # Evaluate the final model only on the untouched test dataset.
     base = float(
         brier_score_loss(
             test_data.y,
@@ -307,12 +325,7 @@ def train(path, out="model.joblib"):
             len(calibration_data),
             len(test_data)
         ],
-        "split_percentages": {
-            "training": 60,
-            "model_selection": 10,
-            "calibration": 10,
-            "testing": 20
-        }
+        "split_percentages": SPLIT_PERCENTAGES
     }
 
     p = final.predict_proba(
@@ -368,13 +381,29 @@ def train(path, out="model.joblib"):
         for c in NUM
     }
 
+    metadata = {
+        "created_at_utc": datetime.now(timezone.utc).isoformat(),
+        "dataset_sha256": dataset_hash,
+        "dataset_filename": str(path),
+        "python_version": platform.python_version(),
+        "pandas_version": pd.__version__,
+        "numpy_version": np.__version__,
+        "scikit_learn_version": sklearn.__version__,
+        "features": NUM + CAT,
+        "split_percentages": SPLIT_PERCENTAGES,
+        "random_state": 0
+    }
+
     joblib.dump({
         "ranges": ranges,
         "model": final,
         "features": NUM + CAT,
         "typical": typical,
-        "report": report
+        "report": report,
+        "metadata": metadata
     }, out)
+
+    report["metadata"] = metadata
 
     return report
 
