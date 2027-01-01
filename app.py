@@ -110,12 +110,76 @@ def bundle():
             "No model found. Run train.py first."
         )
 
-    b = joblib.load(path)
-
-    if "ranges" not in b:
+    try:
+        b = joblib.load(path)
+    except Exception as exc:
         raise HTTPException(
             503,
-            "Old model file. Run train.py again."
+            "Model file could not be loaded. Retrain the model."
+        ) from exc
+
+    required_keys = {
+        "ranges",
+        "model",
+        "features",
+        "typical",
+        "report",
+        "metadata"
+    }
+
+    if not isinstance(b, dict) or not required_keys.issubset(b):
+        raise HTTPException(
+            503,
+            "Invalid or outdated model artifact. Run train.py again."
+        )
+
+    features = b["features"]
+    metadata = b["metadata"]
+
+    if (
+        not isinstance(features, list)
+        or not features
+        or len(features) != len(set(features))
+        or not all(isinstance(c, str) and c in NAMES for c in features)
+    ):
+        raise HTTPException(
+            503,
+            "Model feature configuration is invalid."
+        )
+
+    metadata_keys = {
+        "created_at_utc",
+        "dataset_sha256",
+        "python_version",
+        "pandas_version",
+        "numpy_version",
+        "scikit_learn_version",
+        "random_state"
+    }
+
+    if not isinstance(metadata, dict) or not metadata_keys.issubset(metadata):
+        raise HTTPException(
+            503,
+            "Model provenance metadata is missing or incomplete."
+        )
+
+    if (
+        not isinstance(b["ranges"], dict)
+        or not set(b["ranges"]).issubset(features)
+        or not isinstance(b["typical"], dict)
+        or not set(features).issubset(b["typical"])
+        or not isinstance(b["report"], dict)
+        or not hasattr(b["model"], "predict_proba")
+    ):
+        raise HTTPException(
+            503,
+            "Model artifact contains incompatible components."
+        )
+
+    if getattr(b["model"], "n_features_in_", None) != len(features):
+        raise HTTPException(
+            503,
+            "Model input dimensions do not match its feature configuration."
         )
 
     with open(path, "rb") as f:
@@ -124,7 +188,6 @@ def bundle():
         ).hexdigest()[:8]
 
     return b
-
 
 def db():
     c = sqlite3.connect(
