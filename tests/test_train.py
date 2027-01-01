@@ -120,6 +120,34 @@ def test_train_and_reload(csv, tmp_path):
 
     model_data = joblib.load(output)
 
+    # Verify training metadata exists in the saved model.
+    metadata = model_data["metadata"]
+
+    assert metadata["dataset_sha256"] == t.sha256_file(csv)
+    assert metadata["dataset_filename"] == str(csv)
+
+    assert metadata["python_version"]
+    assert metadata["pandas_version"] == pd.__version__
+    assert metadata["numpy_version"] == np.__version__
+
+    assert metadata["scikit_learn_version"]
+    assert metadata["random_state"] == 0
+
+    assert metadata["features"] == model_data["features"]
+
+    assert metadata["split_percentages"] == {
+        "training": 60,
+        "model_selection": 10,
+        "calibration": 10,
+        "testing": 20
+    }
+
+    # UTC timestamps should include an explicit timezone.
+    assert metadata["created_at_utc"].endswith("+00:00")
+
+    # Verify metadata is also returned in the training report.
+    assert report["metadata"] == metadata
+
     row = (
         t.load(csv)
         .head(1)[model_data["features"]]
