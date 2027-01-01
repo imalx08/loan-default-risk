@@ -1,4 +1,6 @@
 
+import os
+import joblib
 import pytest
 from fastapi.testclient import TestClient
 import app as server, train
@@ -79,6 +81,8 @@ def test_no_model(monkeypatch):
         "/api/score",
         json=A
     ).status_code == 503
+
+    server.bundle.cache_clear()
 
 
 def test_out_of_range_warning(client):
@@ -175,3 +179,45 @@ def test_batch_does_not_create_audit_records(client):
 
     assert response.status_code == 200
     assert client.get("/api/history").json() == []
+
+
+def test_model_rejects_missing_metadata(client, monkeypatch, tmp_path):
+    invalid_path = tmp_path / "missing_metadata.joblib"
+
+    joblib.dump({
+        "ranges": {},
+        "model": None,
+        "features": [],
+        "typical": {},
+        "report": {}
+    }, invalid_path)
+
+    monkeypatch.setenv("MODEL_PATH", str(invalid_path))
+    server.bundle.cache_clear()
+
+    response = client.get("/api/health")
+
+    assert response.status_code == 503
+    assert "Invalid or outdated model artifact" in response.json()["detail"]
+
+    server.bundle.cache_clear()
+
+
+def test_model_rejects_feature_dimension_mismatch(client):
+    model_path = os.getenv("MODEL_PATH")
+
+    artifact = joblib.load(model_path)
+
+    # Remove one feature without changing the trained model.
+    artifact["features"] = artifact["features"][:-1]
+
+    joblib.dump(artifact, model_path)
+
+    server.bundle.cache_clear()
+
+    response = client.get("/api/health")
+
+    assert response.status_code == 503
+    assert "input dimensions" in response.json()["detail"]
+
+    server.bundle.cache_clear()
